@@ -2,6 +2,12 @@
 
 All notable changes to **Crypto Mailto Defender** are documented in this file.
 
+## [1.4.0]
+- **Feature:** Added **Static Site Mode (Client-Side Decryption)** for static WordPress exports (Simply Static, Staatic, WP2Static, Strattic, etc.), using browser Web Crypto AES-256-GCM + PBKDF2-SHA256 with zero `admin-ajax.php` requests.
+- **Compatibility:** Tested compatibility up to WordPress 7.2.
+- **Architecture:** Refactored plugin into modular OOP components (`includes/`, `templates/`) with conditional loading and a dedicated multisite-ready `uninstall.php`.
+- **Fix:** Fixed loading spinner not rendering on subsequent email reveals when decryption completes within a single frame or hits the in-memory cache.
+
 ## [1.3.1]
 - **Fix:** Resolved WordPress Plugin Check warnings and removed the duplicate `Tested up to` header from the main plugin file.
 

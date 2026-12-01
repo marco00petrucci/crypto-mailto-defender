@@ -1,3 +1,4 @@
+/* Design tokens for the Crypto Mailto Defender admin dashboard */
 :root {
   --cryptomail-accent: #6366f1;
   --cryptomail-accent-2: #a855f7;
@@ -209,6 +210,26 @@
   margin: 8px 0 0 0;
   line-height: 1.5;
   font-weight: 500;
+}
+
+.cryptomail-inline-notice {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 500;
+}
+
+.cryptomail-inline-notice[hidden] {
+  display: none;
+}
+
+.cryptomail-inline-notice strong {
+  color: #78350f;
 }
 
 /* Input Fields */
@@ -665,6 +686,7 @@
   cursor: pointer;
 }
 
+/* Responsive adjustments for tablet and mobile viewports */
 @media (max-width: 768px) {
   .cryptomail-dashboard-wrap {
     margin: 16px 0;
@@ -751,6 +773,7 @@
   }
 }
 
+/* Keyboard focus-visible indicators and reduced-motion accessibility overrides */
 .cryptomail-switch-text label {
   cursor: pointer;
 }

@@ -1,8 +1,13 @@
+# GitHub Actions workflow: deploys tagged releases to WordPress.org SVN
+# and attaches the generated plugin ZIP to the corresponding GitHub Release.
 name: Deploy to WordPress.org
 on:
   push:
     tags:
       - "*"
+
+permissions:
+  contents: write
 
 jobs:
   tag:
@@ -10,15 +15,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Build the distribution ZIP (respecting .distignore) and push to WordPress.org SVN
       - name: WordPress Plugin Deploy
+        id: deploy
         uses: 10up/action-wordpress-plugin-deploy@stable
+        with:
+          generate-zip: true
         env:
           SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
           SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
           SLUG: crypto-mailto-defender
           ASSETS_DIR: .wordpress-org
-          GENERATE_ZIP: true
+      # Attach the generated plugin ZIP archive to the GitHub Release
       - name: Upload Release Zip to GitHub
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ github.workspace }}/crypto-mailto-defender.zip
+          files: ${{ steps.deploy.outputs.zip-path }}

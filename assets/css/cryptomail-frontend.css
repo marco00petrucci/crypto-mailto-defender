@@ -1,7 +1,9 @@
+/* Frontend styles for masked email links, loading spinner, and screen-reader helpers. */
 .cryptomail-text-link {
   cursor: pointer;
 }
 
+/* Reset layout properties so masked placeholders flow inline with surrounding text. */
 .cryptomail-masked-email,
 .cryptomail-mask {
   float: none !important;
@@ -14,12 +16,14 @@
   height: auto !important;
 }
 
+/* Disable pointer events while decryption is in flight. */
 .cryptomail-loading {
   cursor: progress !important;
   pointer-events: none;
   user-select: none;
 }
 
+/* Collapse the masked characters into a compact square for the spinner pseudo-element. */
 .cryptomail-loading .cryptomail-mask {
   position: relative !important;
   display: inline-block !important;
@@ -30,6 +34,7 @@
   vertical-align: -0.12em;
 }
 
+/* For icon/image links (non-text links), hide child content and center the spinner. */
 .cryptomail-loading:not(.cryptomail-text-link) {
   position: relative !important;
   -webkit-text-fill-color: transparent !important;
@@ -61,6 +66,7 @@
   }
 }
 
+/* Visually hidden utility class for screen-reader labels and ARIA live announcements. */
 .cryptomail-sr-only {
   position: absolute !important;
   width: 1px !important;

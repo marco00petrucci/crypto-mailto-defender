@@ -1,7 +1,8 @@
+.distignore
 .git
 .github
 .gitignore
-.distignore
+.misc
 .wordpress-org
 README.md
 CHANGELOG.md

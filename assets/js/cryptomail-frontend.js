@@ -1,12 +1,20 @@
+/**
+ * Frontend controller for Crypto Mailto Defender.
+ *
+ * Collects human-interaction telemetry, solves the SHA-256 Proof-of-Work, and decrypts protected email payloads via AJAX or Web Crypto (Static Mode).
+ */
 const initCryptoMailto = () => {
   if (typeof cryptomailConfig === 'undefined' || !window.crypto?.subtle) return;
 
+  // Cache decrypted addresses by payload so repeat clicks or matching links resolve instantly.
   const decryptedCache = new Map();
   const hoveredTargets = new WeakSet();
   const isStrict = cryptomailConfig.strictMode === '1';
+  const isStatic = cryptomailConfig.staticMode === '1';
   const openOnFirstClick = cryptomailConfig.openOnFirstClick === '1';
   const revealAll = cryptomailConfig.revealAll === '1';
   const showLoader = cryptomailConfig.showLoader === '1';
+  const MIN_LOADER_MS = 180; // Minimum spinner duration to avoid jarring layout flashes.
 
   let pressStart = 0;
   let pressTarget = null;
@@ -22,13 +30,27 @@ const initCryptoMailto = () => {
   const downEvt = hasPointer ? 'pointerdown' : 'mousedown';
   const isNonMousePointer = (pType) => (pType ? pType !== 'mouse' : 'ontouchstart' in window);
 
+  /** Waits for the browser to paint the loading spinner before starting heavy crypto/network work. */
+  const waitForPaint = () => new Promise((resolve) => {
+    if (document.visibilityState !== 'visible') {
+      resolve();
+      return;
+    }
+    requestAnimationFrame(() => setTimeout(resolve, 0));
+  });
+
   const TRIGGER_SEL = '[data-cryptomail-payload],[data-cryptomail-mailto]';
+  /** Resolves the protected email element from a click/key target (including wrapping <button>s). */
   const findTrigger = (target) => {
     const match = target instanceof Element ? target.closest(`${TRIGGER_SEL},button`) : null;
     if (!match) return null;
     return match.matches(TRIGGER_SEL) ? match : match.querySelector(TRIGGER_SEL);
   };
 
+  /**
+   * Detects headless browsers, WebDriver/Selenium/Playwright/Puppeteer globals,
+   * and tampered `navigator.webdriver` descriptors.
+   */
   const isAutomatedEnvironment = () => {
     if (automationCache !== null) return automationCache;
 
@@ -64,6 +86,7 @@ const initCryptoMailto = () => {
     return (automationCache = false);
   };
 
+  /** Checks WebGL renderer strings for common headless/software rasterizers. */
   let softwareRendererCache = null;
   const hasSoftwareWebGL = () => {
     if (softwareRendererCache !== null) return softwareRendererCache;
@@ -80,6 +103,7 @@ const initCryptoMailto = () => {
     return (softwareRendererCache = false);
   };
 
+  /** Computes a 0-4 hardware capability score used by bot-protection checks. */
   const getHardwareScore = () => {
     if (isAutomatedEnvironment()) return 0;
     const score = 1 +
@@ -90,6 +114,7 @@ const initCryptoMailto = () => {
     return Math.max(0, score);
   };
 
+  // In strict mode, track genuine pointer movement and hover/focus on targets before click.
   if (isStrict) {
     const trackMove = (e) => {
       if (!e.isTrusted) return;
@@ -112,6 +137,7 @@ const initCryptoMailto = () => {
     document.addEventListener('focusin', markTargetHover, { capture: true, passive: true });
   }
 
+  /** Announces status messages (revealed email or errors) to screen readers via a polite live region. */
   let liveRegion = null;
   let announceTimer = 0;
   let announceRaf = 0;
@@ -138,6 +164,53 @@ const initCryptoMailto = () => {
   };
 
   const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const STATIC_AAD = enc.encode('cryptomail_static_v1');
+
+  /** Imports the Static Mode PBKDF2 base key once and caches the resulting CryptoKey promise. */
+  let staticBaseKeyPromise = null;
+  const getStaticBaseKey = () => {
+    if (!staticBaseKeyPromise) {
+      staticBaseKeyPromise = crypto.subtle.importKey(
+        'raw',
+        enc.encode(cryptomailConfig.staticKey || ''),
+        'PBKDF2',
+        false,
+        ['deriveKey']
+      ).catch((err) => {
+        staticBaseKeyPromise = null;
+        throw err;
+      });
+    }
+    return staticBaseKeyPromise;
+  };
+
+  /** Decrypts a Static Mode payload (16-byte salt + 12-byte IV + ciphertext + 16-byte GCM tag) in-browser. */
+  const decryptStaticPayload = async (payload) => {
+    const raw = atob(payload);
+    if (raw.length <= 44) throw new Error('Invalid payload');
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const salt = bytes.subarray(0, 16);
+    const iv = bytes.subarray(16, 28);
+    const cipherAndTag = bytes.subarray(28);
+    const iterations = Math.max(1000, parseInt(cryptomailConfig.staticIter || '10000', 10) || 10000);
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      await getStaticBaseKey(),
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: STATIC_AAD, tagLength: 128 },
+      aesKey,
+      cipherAndTag
+    );
+    return dec.decode(plainBuf);
+  };
+
+  /** Finds a nonce whose SHA-256(baseStr + nonce) has `diff` leading zero bits (batched for speed). */
   const solvePow = async (baseStr, diff) => {
     const shift = 32 - diff, batch = 256;
     const prefix = enc.encode(baseStr);
@@ -175,7 +248,8 @@ const initCryptoMailto = () => {
     });
   };
 
-  const buildHumanProof = async (payload, evt, triggerEl, isKeyEvent) => {
+  /** Collects press duration, DOM lifetime, bounding-box hit, and interaction bitmask for verification. */
+  const collectHumanMetrics = (evt, triggerEl, isKeyEvent) => {
     const nowPerf = performance.now();
     const ts = Math.floor(Date.now() / 1000);
     const hadTrustedPress = pressStart > 0 && pressTarget === triggerEl;
@@ -207,8 +281,25 @@ const initCryptoMailto = () => {
       ((hoveredTargets.has(triggerEl) || wasKeyOrAT || !isStrict) ? 4 : 0) |
       (wasKeyOrAT ? 8 : 0);
 
-    setLoading(triggerEl, payload, true);
+    return { ts, holdMs, domAge, interactionMask, wasKeyOrAT };
+  };
 
+  /** Client-side mirror of Crypto::validate_human_proof() used in Static Site Mode. */
+  const validateLocalMetrics = ({ holdMs, domAge, interactionMask, hwScore, wasKeyOrAT }) => {
+    const minHold = wasKeyOrAT ? 0 : 1;
+    const minAge = isStrict ? 300 : 0;
+    const minHw = isStrict ? 3 : 2;
+    const minMask = isStrict ? 7 : 3;
+    return (
+      holdMs >= minHold && holdMs <= 25000 &&
+      domAge >= minAge && domAge <= 3600000 &&
+      hwScore >= minHw && hwScore <= 4 &&
+      (interactionMask & minMask) === minMask
+    );
+  };
+
+  /** Solves the PoW and encodes all interaction telemetry into the base64 `proof` token. */
+  const buildHumanProof = async (payload, { ts, holdMs, domAge, interactionMask }) => {
     const hwScore = getHardwareScore();
     const tokenPrefix = (cryptomailConfig.token || '').slice(0, 12);
     const powDiff = parseInt(cryptomailConfig.powDiff || '10', 10);
@@ -217,6 +308,7 @@ const initCryptoMailto = () => {
     return btoa(`${ts}|${holdMs}|${domAge}|${interactionMask}|${hwScore}|${powNonce}`);
   };
 
+  /** Updates the DOM with the revealed email/mailto link and optionally launches the mail client. */
   const applyDecryptedEmail = (trigger, rawPayload, payload) => {
     const qIdx = rawPayload.indexOf('?');
     const email = qIdx === -1 ? rawPayload : rawPayload.slice(0, qIdx);
@@ -282,6 +374,7 @@ const initCryptoMailto = () => {
     }
   };
 
+  /** Handles click or keyboard activation on a protected email element. */
   const activateTrigger = async (e, isKeyEvent = false) => {
     const trigger = findTrigger(e.target);
     if (!trigger) return;
@@ -310,38 +403,66 @@ const initCryptoMailto = () => {
     const payload = trigger.dataset.cryptomailPayload;
     if (!payload) return;
 
-    if (decryptedCache.has(payload)) {
+    const cached = decryptedCache.get(payload);
+    if (cached !== undefined) {
       pressStart = 0;
       pressTarget = null;
       lastPointerType = '';
-      applyDecryptedEmail(trigger, decryptedCache.get(payload), payload);
+      if (showLoader) {
+        setLoading(trigger, payload, true);
+        await waitForPaint();
+        await new Promise((r) => setTimeout(r, MIN_LOADER_MS));
+      }
+      applyDecryptedEmail(trigger, cached, payload);
       return;
     }
 
     let serverMsg = '';
     try {
-      const body = new URLSearchParams({
-        action: 'cryptomail_reveal',
-        token: cryptomailConfig.token || '',
-        payload,
-        proof: await buildHumanProof(payload, e, trigger, isKeyEvent)
-      });
-
-      const res = await fetch(cryptomailConfig.ajaxUrl, {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        body,
-        credentials: 'same-origin'
-      });
-
-      const result = await res.json();
-      if (!res.ok || !result.success) {
-        serverMsg = result?.data?.message || '';
-        throw new Error(serverMsg || cryptomailConfig.errorMsg);
+      const metrics = collectHumanMetrics(e, trigger, isKeyEvent);
+      setLoading(trigger, payload, true);
+      let loaderStart = 0;
+      if (showLoader) {
+        await waitForPaint();
+        loaderStart = performance.now();
       }
 
-      decryptedCache.set(payload, result.data.email);
-      applyDecryptedEmail(trigger, result.data.email, payload);
+      let email;
+      if (isStatic) {
+        metrics.hwScore = getHardwareScore();
+        if (!validateLocalMetrics(metrics)) {
+          throw new Error(cryptomailConfig.errorMsg);
+        }
+        email = await decryptStaticPayload(payload);
+      } else {
+        const body = new URLSearchParams({
+          action: 'cryptomail_reveal',
+          token: cryptomailConfig.token || '',
+          payload,
+          proof: await buildHumanProof(payload, metrics)
+        });
+
+        const res = await fetch(cryptomailConfig.ajaxUrl, {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          body,
+          credentials: 'same-origin'
+        });
+
+        const result = await res.json();
+        if (!res.ok || !result.success) {
+          serverMsg = result?.data?.message || '';
+          throw new Error(serverMsg || cryptomailConfig.errorMsg);
+        }
+        email = result.data.email;
+      }
+
+      decryptedCache.set(payload, email);
+      if (showLoader) {
+        const remaining = MIN_LOADER_MS - (performance.now() - loaderStart);
+        if (remaining > 0) await new Promise((r) => setTimeout(r, remaining));
+      }
+      applyDecryptedEmail(trigger, email, payload);
     } catch {
       setLoading(trigger, payload, false);
       const msg = serverMsg || cryptomailConfig.errorMsg;

@@ -1,7 +1,14 @@
+/**
+ * Admin settings dashboard controller.
+ *
+ * Manages batched AJAX auto-saving with toast feedback, live switch/input
+ * synchronization, and the interactive target emails/domains chip widget.
+ */
 document.addEventListener('DOMContentLoaded', () => {
     const l10n = typeof cryptomailAdminL10n !== 'undefined' ? cryptomailAdminL10n : {};
     const form = document.querySelector('.cryptomail-main-col form');
     const hintInput = document.getElementById('cryptomail_hint_text_input');
+    const staticNotice = document.getElementById('cryptomail_static_notice');
 
     // 1. Auto-save queue & toast feedback
     const toast = document.getElementById('cryptomail_save_toast');
@@ -17,6 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let flushScheduled = false;
     let hideTimer = null;
 
+    /** Updates the floating save-status toast ('saving', 'saved', or 'error'). */
     const setToast = (state, msg) => {
         if (!toast || !toastText) return;
         clearTimeout(hideTimer);
@@ -48,6 +56,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    /** Sends all queued setting changes to `cryptomail_save_settings` in a single POST. */
     const flushSave = async (keepalive = false) => {
         if (inFlight || pending.size === 0 || !l10n.ajaxUrl || !l10n.nonce) return;
 
@@ -102,6 +111,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    /** Schedules a setting update either immediately (microtask) or after a debounce delay. */
     const queueSave = (key, value, delay = 0) => {
         clearTimeout(timers.get(key));
         timers.delete(key);
@@ -142,7 +152,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (document.visibilityState === 'hidden') flushAllTimers(true);
     });
 
-    // 2. Toggle switches (instant auto-save + hint placeholder sync)
+    // 2. Toggle switches (instant auto-save + hint placeholder sync + static notice)
     if (form) {
         form.addEventListener('change', (e) => {
             const el = e.target;
@@ -150,6 +160,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const key = el.name.slice('cryptomail_'.length);
             queueSave(key, el.checked ? '1' : '0');
+
+            if (key === 'static_mode' && staticNotice) {
+                staticNotice.hidden = !el.checked;
+            }
 
             if (key === 'open_on_first_click' && hintInput && l10n.defaultHint && l10n.defaultHintAction) {
                 const [from, to] = el.checked
@@ -209,6 +223,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const findChip = (value) => box.querySelector(`.cryptomail-chip[data-value="${CSS.escape(value)}"]`);
 
+    /** Validates and normalizes a raw entry into an exact email or "@domain.tld" rule. */
     const normalizeRule = (raw) => {
         const token = raw.trim().toLowerCase().replace(/^mailto:/i, '');
         if (!token) return null;
@@ -231,6 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
         );
     };
 
+    /** Updates the hidden input, mode badge ("All site emails" vs "Targeted"), and quick-add button. */
     const syncUI = () => {
         hidden.value = rules.join(',');
 
@@ -296,6 +312,7 @@ document.addEventListener('DOMContentLoaded', () => {
         queueSave('target_emails', hidden.value);
     };
 
+    /** Parses one or more separator-delimited tokens, creates chips for valid rules, and queues save. */
     const commitTokens = (rawString) => {
         const tokens = rawString.split(/[\r\n,;\s]+/).filter(Boolean);
         if (!tokens.length) return true;
